@@ -1,0 +1,185 @@
+name: OLE DB CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      oledb-ref:
+        required: true
+        type: string
+      core-ref:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      semver: ${{ steps.gitversion.outputs.semVer }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Seddryck/DubUrl.OleDb
+          ref: ${{ inputs.oledb-ref || github.sha }}
+          fetch-depth: 0
+      - uses: gittools/actions/gitversion/setup@7417b1089e2c7de93510f1901d656ddf60bb024f
+        with:
+          versionSpec: 6.6.0
+      - uses: gittools/actions/gitversion/execute@7417b1089e2c7de93510f1901d656ddf60bb024f
+        id: gitversion
+  test:
+    needs: version
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { framework: net8.0, sdk: 8.0.416 }
+          - { framework: net9.0, sdk: 9.0.308 }
+          - { framework: net10.0, sdk: 10.0.401 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Seddryck/DubUrl.OleDb
+          ref: ${{ inputs.oledb-ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: inputs.core-ref != ''
+        with:
+          repository: Seddryck/DubUrl
+          ref: ${{ inputs.core-ref }}
+          path: .qa-core
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - uses: actions/setup-dotnet@v6
+        if: inputs.core-ref != '' && matrix.framework != 'net10.0'
+        with:
+          dotnet-version: 10.0.401
+      - name: Prepare Core candidate
+        if: inputs.core-ref != ''
+        shell: pwsh
+        run: ./build/Prepare-CoreCandidate.ps1 -CoreRoot .qa-core -RepositoryRoot (Get-Location) -Version 0.89.0
+      - name: Test
+        shell: pwsh
+        run: |
+          dotnet test DubUrl.OleDb.Testing/DubUrl.OleDb.Testing.csproj -c Release -f ${{ matrix.framework }} -p:Version=${{ needs.version.outputs.semver }} --logger trx --results-directory artifacts/results
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: oledb-test-${{ matrix.framework }}
+          path: artifacts/results
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: inputs.core-ref == ''
+        with:
+          name: oledb-binaries-${{ matrix.framework }}
+          path: DubUrl.OleDb/bin/Release/${{ matrix.framework }}
+          if-no-files-found: error
+  pack:
+    if: inputs.core-ref == ''
+    needs: [version, test]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Seddryck/DubUrl.OleDb
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.401
+      - uses: actions/download-artifact@v7
+        with:
+          name: oledb-binaries-net8.0
+          path: DubUrl.OleDb/bin/Release/net8.0
+      - uses: actions/download-artifact@v7
+        with:
+          name: oledb-binaries-net9.0
+          path: DubUrl.OleDb/bin/Release/net9.0
+      - uses: actions/download-artifact@v7
+        with:
+          name: oledb-binaries-net10.0
+          path: DubUrl.OleDb/bin/Release/net10.0
+      - name: Pack
+        shell: pwsh
+        run: |
+          dotnet restore DubUrl.OleDb/DubUrl.OleDb.csproj
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet pack DubUrl.OleDb/DubUrl.OleDb.csproj -c Release --no-build --no-restore --include-symbols -p:Version=${{ needs.version.outputs.semver }} -p:ContinuousIntegrationBuild=true -o artifacts/packages
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oledb-packages
+          path: artifacts/packages
+          if-no-files-found: error
+
+  reserve-release:
+    if: github.repository == 'Seddryck/DubUrl.OleDb' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_NUGET_PUBLISHING == 'true'
+    needs: [version, pack]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: git fetch origin --tags
+      - uses: gittools/actions/gitversion/setup@7417b1089e2c7de93510f1901d656ddf60bb024f
+        with:
+          versionSpec: 6.6.0
+      - uses: gittools/actions/gitversion/execute@7417b1089e2c7de93510f1901d656ddf60bb024f
+        id: check
+      - name: Reserve tested version
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.semver }}
+          VERSION_CHECK: ${{ steps.check.outputs.semVer }}
+        run: |
+          if ($env:VERSION -ne $env:VERSION_CHECK -or (git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Release version or commit changed after validation.' }
+          $tag = "v$env:VERSION"
+          $tagged = git rev-parse --verify "$tag^{}" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if ($tagged -ne $env:GITHUB_SHA) { throw 'Release tag points to another commit.' }
+          } else {
+            git tag $tag $env:GITHUB_SHA
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            git push origin "refs/tags/$tag"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+  publish-nuget:
+    if: github.repository == 'Seddryck/DubUrl.OleDb' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_NUGET_PUBLISHING == 'true'
+    needs: [version, pack, reserve-release]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: oledb-packages
+          path: artifacts/packages
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.401
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841
+        id: nuget
+        with:
+          user: ${{ vars.NUGET_USER || 'Seddryck' }}
+      - name: Publish the validated package
+        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+          VERSION: ${{ needs.version.outputs.semver }}
+        run: |
+          $package = "artifacts/packages/DubUrl.OleDb.$env:VERSION.nupkg"
+          if (!(Test-Path -LiteralPath $package)) { throw 'Expected package not found.' }
+          dotnet nuget push $package --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -1,0 +1,30 @@
+name: OLE DB live QA
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  access:
+    uses: ./.github/workflows/qa-msaccess.yml
+    with:
+      oledb-ref: ${{ github.sha }}
+      core-ref: 5e7aacf9db9590bba4a29007f4a20956dd7c5a9b
+  excel:
+    uses: ./.github/workflows/qa-msexcel.yml
+    with:
+      oledb-ref: ${{ github.sha }}
+      core-ref: 5e7aacf9db9590bba4a29007f4a20956dd7c5a9b
+  sqlserver:
+    uses: ./.github/workflows/qa-sqlserver-oledb.yml
+    with:
+      oledb-ref: ${{ github.sha }}
+      core-ref: 5e7aacf9db9590bba4a29007f4a20956dd7c5a9b
+  oracle:
+    uses: ./.github/workflows/qa-oracle-oledb.yml
+    with:
+      oledb-ref: ${{ github.sha }}
+      core-ref: 5e7aacf9db9590bba4a29007f4a20956dd7c5a9b
