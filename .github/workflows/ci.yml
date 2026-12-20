@@ -48,21 +48,21 @@ jobs:
           ref: ${{ inputs.oledb-ref || github.sha }}
           persist-credentials: false
       - uses: actions/checkout@v7
-        if: inputs.core-ref != ''
+        if: (inputs.core-ref != '' || vars.ENABLE_NUGET_PUBLISHING != 'true')
         with:
           repository: Seddryck/DubUrl
-          ref: ${{ inputs.core-ref }}
+          ref: ${{ inputs.core-ref || '5e7aacf9db9590bba4a29007f4a20956dd7c5a9b' }}
           path: .qa-core
           persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ matrix.sdk }}
       - uses: actions/setup-dotnet@v6
-        if: inputs.core-ref != '' && matrix.framework != 'net10.0'
+        if: (inputs.core-ref != '' || vars.ENABLE_NUGET_PUBLISHING != 'true') && matrix.framework != 'net10.0'
         with:
           dotnet-version: 10.0.401
       - name: Prepare Core candidate
-        if: inputs.core-ref != ''
+        if: (inputs.core-ref != '' || vars.ENABLE_NUGET_PUBLISHING != 'true')
         shell: pwsh
         run: ./build/Prepare-CoreCandidate.ps1 -CoreRoot .qa-core -RepositoryRoot (Get-Location) -Version 0.89.0
       - name: Test
@@ -77,13 +77,13 @@ jobs:
           path: artifacts/results
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
-        if: inputs.core-ref == ''
+        if: inputs.core-ref == '' && vars.ENABLE_NUGET_PUBLISHING == 'true'
         with:
           name: oledb-binaries-${{ matrix.framework }}
           path: DubUrl.OleDb/bin/Release/${{ matrix.framework }}
           if-no-files-found: error
   pack:
-    if: inputs.core-ref == ''
+    if: inputs.core-ref == '' && vars.ENABLE_NUGET_PUBLISHING == 'true'
     needs: [version, test]
     runs-on: windows-latest
     steps:
