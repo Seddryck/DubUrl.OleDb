@@ -27,7 +27,7 @@
   <ItemGroup>
     <ProjectReference Include="..\DubUrl.OleDb\DubUrl.OleDb.csproj" />
     <PackageReference Include="DubUrl.Provider.Odbc" Version="$(DubUrlProviderVersion)" />
-    <PackageReference Include="System.Data.Odbc" Version="10.0.12" />
+    <PackageReference Include="System.Data.Odbc" Version="11.0.1" />
 
   </ItemGroup>
   <ItemGroup>
